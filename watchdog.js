@@ -3,8 +3,18 @@
  * File:        watchdog.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        17 April 2026
- * Version:     1.3.0 (Layer 3 v2)
+ * Date:        7 December 2026
+ * Version:     1.3.1 (Layer 3 v2)
+ *
+ * Version comment:
+ *   1.3.1 - Fix: scheduling an auto-resume now cancels any resume timer
+ *           already pending from an earlier stop. Previously each stop in a
+ *           rapid burst (Roon retrying a failed live stream, stops ~1.5 s
+ *           apart) left its own timer running, so an old timer could resume
+ *           mid-burst, the next stop then fell inside REARM_WINDOW_MS and
+ *           the watchdog gave up and left the zone stopped. The resume now
+ *           fires RESUME_DELAY_MS after the LAST stop in a burst.
+ *   1.3.0 - Layer 3 v2: control mode model, late log re-check before resume.
  *
  * Description:
  *   Live radio stream watchdog for the KitchenPi zone. Works around the
@@ -267,6 +277,16 @@ function handleStopEvent(zone) {
     console.log('[watchdog] AUTO_RESUME_ENABLED=false - diagnostic mode, no resume issued');
     console.log('[watchdog] Capture the RoPieee log now if needed, then manually resume');
     return;
+  }
+
+  // A resume may already be pending from an earlier stop in the same burst.
+  // Cancel it so only ONE timer is ever live and the resume fires
+  // RESUME_DELAY_MS after the most recent stop, i.e. once the stream has
+  // stopped flapping. (Without this, the orphaned timer cannot be cleared
+  // later because pendingResumeTimeout only tracks the newest one.)
+  if (pendingResumeTimeout) {
+    clearTimeout(pendingResumeTimeout);
+    console.log('[watchdog] Earlier pending resume cancelled - delay restarted');
   }
 
   console.log(`[watchdog] Auto-resume scheduled in ${RESUME_DELAY_MS}ms`);
