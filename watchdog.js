@@ -3,10 +3,19 @@
  * File:        watchdog.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        7 December 2026
- * Version:     1.3.1 (Layer 3 v2)
+ * Date:        8 December 2026
+ * Version:     1.4.0 (Layer 3 v2)
  *
  * Version comment:
+ *   1.4.0 - Resume after a Roon Core restart. When the Core goes away
+ *           (e.g. a Roon update) KitchenPi was previously left silent until
+ *           someone pressed play: the zone disappears and returns already
+ *           stopped, so no playing -> stopped transition is ever seen.
+ *           Now, if KitchenPi was playing radio in DIRECT mode when the Core
+ *           unpaired, the watchdog resumes it CORE_RESUME_DELAY_MS after the
+ *           zone reappears, provided that is within CORE_RESUME_WINDOW_MS of
+ *           the unpair. Needs AUTO_RESUME_ENABLED=true. Indirect mode, a
+ *           stopped zone, or a late return all mean no resume.
  *   1.3.1 - Fix: scheduling an auto-resume now cancels any resume timer
  *           already pending from an earlier stop. Previously each stop in a
  *           rapid burst (Roon retrying a failed live stream, stops ~1.5 s
@@ -79,6 +88,21 @@
  *
  *   AUTO_RESUME_ENABLED = true: normal operation - bridge auto-resumes
  *   after RESUME_DELAY_MS.
+ *
+ *   Resume after Core restart (1.4.0)
+ *   ---------------------------------
+ *   Separate path from the stop detection above, because a Core restart
+ *   produces no stop event. roon.js calls onCoreUnpaired() (before it clears
+ *   its zone map) and onZoneAppeared() (when a zone is first seen again).
+ *
+ *     unpair  : if KitchenPi is playing/loading radio (or had a resume
+ *               pending) AND controlMode is direct -> remember the intent.
+ *     appears : if the intent is younger than CORE_RESUME_WINDOW_MS and the
+ *               zone is stopped -> play after CORE_RESUME_DELAY_MS.
+ *               If the zone is already playing, the intent is dropped.
+ *
+ *   Why direct mode matters: the nightly stop-all and Roon-app stops put the
+ *   watchdog in indirect mode, so they are never overridden.
  * ===========================================================================
  */
 
@@ -97,8 +121,12 @@ const AUTO_RESUME_ENABLED  = config.AUTO_RESUME_ENABLED;
 const COMMAND_LOOKBACK_MS  = config.COMMAND_LOOKBACK_MS;
 const RESUME_DELAY_MS      = config.RESUME_DELAY_MS;
 const REARM_WINDOW_MS      = config.REARM_WINDOW_MS;
+const CORE_RESUME_ENABLED   = config.CORE_RESUME_ENABLED;
+const CORE_RESUME_WINDOW_MS = config.CORE_RESUME_WINDOW_MS;
+const CORE_RESUME_DELAY_MS  = config.CORE_RESUME_DELAY_MS;
 
 console.log(`[watchdog] Config: AUTO_RESUME_ENABLED=${AUTO_RESUME_ENABLED}, RESUME_DELAY_MS=${RESUME_DELAY_MS}, REARM_WINDOW_MS=${REARM_WINDOW_MS}`);
+console.log(`[watchdog] Core-restart resume: CORE_RESUME_ENABLED=${CORE_RESUME_ENABLED}, CORE_RESUME_WINDOW_MS=${CORE_RESUME_WINDOW_MS}, CORE_RESUME_DELAY_MS=${CORE_RESUME_DELAY_MS}`);
 console.log(`[watchdog] Direct Control IPs: ${DIRECT_CONTROL_IPS.join(', ')}`);
 
 // ---------------------------------------------------------------------------
@@ -109,6 +137,12 @@ let lastAutoResumeTime   = 0;
 let pendingResumeTimeout = null;
 let lastBugEventTime     = null;
 let enabled              = true;
+
+// Resume-after-Core-restart state (1.4.0)
+let coreResumeIntentAt      = null;  // ms timestamp of the unpair, or null
+let coreResumeTimeout       = null;  // settle timer after the zone reappears
+let lastCoreResumeTime      = null;  // ISO time of the last Core-restart resume
+let lastCoreResumeResult    = null;  // text outcome of the last attempt
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -154,6 +188,14 @@ function getStatus() {
     lastAutoResumeTime,
     lastBugEventTime,
     pendingResume:      pendingResumeTimeout !== null,
+    coreResume: {
+      enabled:           CORE_RESUME_ENABLED,
+      armed:             coreResumeIntentAt !== null,
+      windowMs:          CORE_RESUME_WINDOW_MS,
+      delayMs:           CORE_RESUME_DELAY_MS,
+      lastResumeTime:    lastCoreResumeTime,
+      lastResult:        lastCoreResumeResult
+    },
     kitchenPiZoneId:    KITCHEN_PI_ZONE_ID,
     kitchenPiOutputId:  KITCHEN_PI_OUTPUT_ID,
     directControlIps:   DIRECT_CONTROL_IPS,
@@ -306,7 +348,7 @@ function attemptResume() {
     console.log('[watchdog] Cannot resume - zone no longer exists');
     return;
   }
-if (zone.state !== 'stopped') {
+  if (zone.state !== 'stopped') {
     console.log(`[watchdog] Resume aborted - zone is now ${zone.state}`);
     return;
   }
@@ -341,11 +383,136 @@ if (zone.state !== 'stopped') {
 }
 
 // ---------------------------------------------------------------------------
+// Resume after Roon Core restart (1.4.0)
+// ---------------------------------------------------------------------------
+
+function clearCoreResume() {
+  coreResumeIntentAt = null;
+  if (coreResumeTimeout) {
+    clearTimeout(coreResumeTimeout);
+    coreResumeTimeout = null;
+  }
+}
+
+/**
+ * Called by roon.js when the Core unpairs, BEFORE it clears its zone map.
+ * Decides whether KitchenPi should be resumed once the Core is back.
+ */
+function onCoreUnpaired() {
+  if (!enabled || !AUTO_RESUME_ENABLED || !CORE_RESUME_ENABLED) return;
+
+  const zs = roonState.zoneStates.get(KITCHEN_PI_ZONE_ID);
+  // A stop-resume may have been pending when the Core dropped (the Core can
+  // report the stop just before it goes). That resume can no longer run
+  // (no transport), so carry its intent over instead.
+  const hadPendingResume = pendingResumeTimeout !== null;
+  if (pendingResumeTimeout) {
+    clearTimeout(pendingResumeTimeout);
+    pendingResumeTimeout = null;
+  }
+
+  // Repeated unpair (Core flapping) before KitchenPi ever reappeared: there is
+  // no zone info this time, so keep the intent from the first unpair.
+  if (!zs && coreResumeIntentAt !== null) {
+    console.log('[watchdog] Core unpaired again before KitchenPi reappeared - keeping resume intent');
+    return;
+  }
+
+  const wasPlaying = zs && (zs.state === 'playing' || zs.state === 'loading');
+  const wasActive  = (zs && zs.isRadio) && (wasPlaying || hadPendingResume);
+
+  if (wasActive && controlMode === 'direct') {
+    coreResumeIntentAt = Date.now();
+    console.log(`[watchdog] Core unpaired while KitchenPi was ${hadPendingResume ? 'stopping (resume pending)' : zs.state} in direct mode - will resume if the Core returns within ${Math.round(CORE_RESUME_WINDOW_MS / 1000)}s`);
+  } else {
+    clearCoreResume();
+    console.log(`[watchdog] Core unpaired - no resume intended (KitchenPi ${zs ? zs.state : 'unknown'}${zs && !zs.isRadio ? ', not radio' : ''}, mode ${controlMode})`);
+  }
+}
+
+/**
+ * Called by roon.js when a zone is seen for the first time (startup, or
+ * after the Core returns and the zone subscription is rebuilt).
+ */
+function onZoneAppeared(zoneId, zoneState) {
+  if (zoneId !== KITCHEN_PI_ZONE_ID) return;
+  if (coreResumeIntentAt === null) return;
+  if (!enabled) { clearCoreResume(); return; }
+
+  const age = Date.now() - coreResumeIntentAt;
+  if (age > CORE_RESUME_WINDOW_MS) {
+    console.log(`[watchdog] KitchenPi back ${Math.round(age / 1000)}s after the Core dropped - outside the ${Math.round(CORE_RESUME_WINDOW_MS / 1000)}s window, not resuming`);
+    lastCoreResumeResult = `skipped: back after ${Math.round(age / 1000)}s (window exceeded)`;
+    clearCoreResume();
+    return;
+  }
+
+  if (zoneState === 'playing' || zoneState === 'loading') {
+    console.log(`[watchdog] KitchenPi reappeared already ${zoneState} - no Core-restart resume needed`);
+    lastCoreResumeResult = `not needed: zone came back ${zoneState}`;
+    clearCoreResume();
+    return;
+  }
+
+  if (coreResumeTimeout) clearTimeout(coreResumeTimeout);
+  console.log(`[watchdog] KitchenPi reappeared (${zoneState}) ${Math.round(age / 1000)}s after the Core dropped - resuming in ${CORE_RESUME_DELAY_MS}ms`);
+  coreResumeTimeout = setTimeout(attemptCoreResume, CORE_RESUME_DELAY_MS);
+}
+
+function attemptCoreResume() {
+  coreResumeTimeout = null;
+  const intentAt = coreResumeIntentAt;
+  coreResumeIntentAt = null;   // one attempt per Core restart
+
+  const fail = (why) => {
+    lastCoreResumeResult = `aborted: ${why}`;
+    console.log(`[watchdog] Core-restart resume aborted - ${why}`);
+  };
+
+  if (intentAt === null)  return fail('intent cleared');
+  if (!enabled)           return fail('watchdog disabled');
+  if (controlMode !== 'direct') return fail('no longer in direct mode');
+  if (!roonState.transport)     return fail('transport service unavailable');
+
+  const zone = roonState.transport.zone_by_zone_id(KITCHEN_PI_ZONE_ID);
+  if (!zone)                    return fail('zone no longer exists');
+  if (zone.state !== 'stopped') return fail(`zone is now ${zone.state}`);
+
+  // A stop from the Arduino/touchscreen in the settle window means "off".
+  if (bridgeCommands.isRecent(KITCHEN_PI_ZONE_ID,   CORE_RESUME_DELAY_MS + COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS) ||
+      bridgeCommands.isRecent(KITCHEN_PI_OUTPUT_ID, CORE_RESUME_DELAY_MS + COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS)) {
+    return fail('stop command from the bridge during the settle delay');
+  }
+
+  console.log('[watchdog] Resuming KitchenPi after Core restart');
+  lastCoreResumeTime = new Date().toISOString();
+  lastAutoResumeTime = Date.now();
+  bridgeCommands.note(KITCHEN_PI_ZONE_ID, 'play');
+  roonState.transport.control(KITCHEN_PI_ZONE_ID, 'play');
+
+  // Verify. The queue may not survive a Core restart; if play does nothing
+  // we want to know, rather than assume it worked.
+  lastCoreResumeResult = 'play sent, awaiting confirmation';
+  setTimeout(() => {
+    const z = roonState.transport && roonState.transport.zone_by_zone_id(KITCHEN_PI_ZONE_ID);
+    const st = z ? z.state : 'missing';
+    if (st === 'playing' || st === 'loading') {
+      lastCoreResumeResult = `ok: zone ${st} after resume`;
+      console.log(`[watchdog] Core-restart resume confirmed - KitchenPi is ${st}`);
+    } else {
+      lastCoreResumeResult = `FAILED: zone still ${st} 10s after play`;
+      console.log(`[watchdog] *** Core-restart resume did NOT start playback - KitchenPi is ${st} (queue may not have survived the restart) ***`);
+    }
+  }, 10000);
+}
+
+// ---------------------------------------------------------------------------
 // Runtime enable/disable
 // ---------------------------------------------------------------------------
 function enable()  { enabled = true;  console.log('[watchdog] Enabled');  }
 function disable() {
   enabled = false;
+  clearCoreResume();
   if (pendingResumeTimeout) {
     clearTimeout(pendingResumeTimeout);
     pendingResumeTimeout = null;
@@ -356,6 +523,8 @@ function disable() {
 module.exports = {
   notePresetPlay,
   onZoneTransition,
+  onCoreUnpaired,
+  onZoneAppeared,
   getStatus,
   enable,
   disable,

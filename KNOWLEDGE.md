@@ -2,117 +2,170 @@
 
 **Application:** Roon Radio Bridge
 **Author:** Marcus Russell
-**Date:** 10 April 2026
-**Version:** 1.0.0 (Layer 1)
+**Date:** 8 December 2026
+**Version:** 2.0.0 (describes bridge with watchdog 1.4.0)
+
+Version comment:
+- 2.0.0 - Rewritten. The 1.0.0 file (April 2026) described a Layer 1 bridge
+  not yet installed. All four layers are now built and deployed; this file
+  records the current state, the diagnosis history of the KitchenPi stops,
+  and what is still open. Use it to resume work in a new session.
 
 ## Purpose
 
-Replacement for the original st0g1e Node.js Roon HTTP API bridge that serves
-the KitchenPi Arduino controller. Built in three layers so each can be
-tested and proven before the next is added.
+Bridge between the KitchenPi Arduino controller and the Roon ROCK, plus a
+watchdog that keeps the KitchenPi live-radio zone playing. Replaced the
+original st0g1e Node.js Roon HTTP API (April 2026).
 
-## Background: The Problem Being Solved
+## System
 
-The existing st0g1e bridge works, but live radio playback on the KitchenPi
-(RoPieee/IQaudIODAC) intermittently stops with no clear trigger. Roon ROCK
-logs show a bare `[zone KitchenPi] Pause` followed by `OnPlayFeedback
-Stopped`, with no preceding API control command from any logged source.
-Analysis (see separate Arduino project conversation) indicates Roon
-converts Pause commands into Stops for live radio because live streams
-cannot be buffered server-side.
+- **Roon Core:** ROCK on an Intel NUC, 32 GB RAM, `rock.local` /
+  192.168.1.122, Core name "RoonAlwaysOn". Roon Server 2.75 (build 1727 =
+  the 2.75.1 hotfix, per Roon's release notes, from 8 Dec 2026). Updates are
+  installed only when Marcus approves the in-app prompt.
+- **KitchenPi:** Raspberry Pi, 192.168.1.176, RAAT endpoint "IQaudIODAC",
+  running Verox (formerly RoPieee; 2026.11.1 build 4280 STABLE), with
+  touchscreen. Zone ID `16012544785f8b36a95b4cf93ed846179af7`, output ID
+  `17012544785f8b36a95b4cf93ed846179af7`.
+- **Other zones involved in testing:** "HiFi Altair" (HiFi Altair G1).
+- **WWMS:** 192.168.1.103, headless Ubuntu; runs the bridge container.
+- **Arduino UNO R4 WiFi:** buttons/encoders, calls the bridge's HTTP API.
+  Firmware is in the Arduino project docs, not this repo.
+- **Home Assistant:** 192.168.1.100; polls `/roonAPI/stats`.
+- **Radio source:** Roon Live Radio (BBC HLS via Akamai).
 
-The source of the rogue Pause command is not yet identified. Candidates
-include the OSMC RF remote (via the RoPieee extension), something
-RAAT-level, or an internal Roon code path. A support ticket is open with
-Roon.
+## Code and deployment
 
-Meanwhile, a workaround is being built in the form of a watchdog that can
-distinguish legitimate stops (from the Arduino, touchscreen, Roon app) from
-the rogue stop and auto-resume the stream in the latter case.
+- GitHub `MarcusSRussell/roon-radio-bridge`, branch `main`.
+- Local clone: `~/Developer/roon-radio-bridge` (GitHub Desktop).
+- Portainer stack of type Repository, "Pull and redeploy" with "Re-pull image
+  and redeploy" ticked. See `README.md` and `LAYER4_DEPLOY.md`.
+- From 7 December 2026 there is no working copy on WWMS. `/opt/roon-radio-bridge`
+  holds only `roon-config/` (Roon pairing state; the container mounts it at
+  `/app/config`). Backups taken that day, in Marcus's home folder on WWMS:
+  `roon-config-backup-2026-12-07.tgz` and `legacy-config.json.bak` (his
+  choice to delete them after a week or so if all is well).
+- Container: `roon-radio-bridge` (node:20-alpine, code in `/app`, working
+  directory `/app/config`). Log share mounted read-only at `/mnt/rock-logs`
+  (SMB `vers=2.0`; the ROCK runs Samba 3.6.25).
+- Status page: `http://wwms.local:33262/roonAPI/watchdog/status`.
+- Live env overrides in Portainer: `AUTO_RESUME_ENABLED=true`,
+  `REARM_WINDOW_MS=10000` (changed from 30000 on 10 Nov 2026).
 
-## Architecture Roadmap
+## Roon setup
 
-### Layer 1: Drop-in replacement (CURRENT)
+- Extension ID `marcus.roon-radio-bridge`; requires Transport and Browse;
+  provides Status and Settings (10 preset dropdowns from the internet radio
+  hierarchy). Config persisted via Roon's `load_config`/`save_config`.
 
-- Cleaner modular rewrite of the st0g1e bridge
-- Only the routes the Arduino actually calls
-- Zone subscription upgraded from a no-op to an active state tracker
-- Separate `extension_id` so it coexists with the existing bridge
-- Runs on `wwms.local:33262` (existing bridge stays on `roonem2.local:33262`)
+## Watchdog (watchdog.js)
 
-### Layer 2: Roon log tailing (PLANNED)
+Two control modes. **direct**: radio is under hardware control (Arduino via
+the bridge, or touchscreen); watchdog active. **indirect**: anything else
+(Roon app, AirPlay, other extensions, the nightly stop-all); watchdog dormant.
 
-- Mounts ROCK SMB share read-only (`/Data/RoonServer/Logs/`)
-- Tails `RoonServer_log.txt` (active file; rotates to
-  `RoonServer_log.01.txt` etc.)
-- Maintains rolling in-memory buffer of recent API transport commands
-- Exposes a query function: "did any API client issue a transport control
-  command for zone X in the last N seconds?"
-- Handles log rotation and SMB mount failures gracefully
+On a KitchenPi playing -> stopped transition:
+1. Bridge issued a stop-causing command -> direct, done.
+2. Log shows a stop-causing command from a Direct Control IP -> direct, done.
+3. Log shows one from another IP -> indirect, done.
+4. Nothing found = "UNEXPLAINED STOP". In direct mode: a second unexplained
+   stop within `REARM_WINDOW_MS` of an auto-resume is treated as deliberate
+   (exit direct); otherwise schedule a resume after `RESUME_DELAY_MS`
+   (2500). A late log re-check can cancel the resume.
 
-### Layer 3: Watchdog (PLANNED)
+Known quirk: touchscreen stops that reach the log after the 3 s lookback are
+labelled `UNEXPLAINED` and set `lastBugEventTime` (false positives). Not yet
+changed in code.
 
-- Consumes zone state transitions from the Layer 1 state tracker
-- On KitchenPi transition from playing (radio) to stopped:
-  1. Query Layer 2: any API command in the last ~3 seconds?
-  2. Yes -> legitimate stop, do nothing
-  3. No -> rogue stop, auto-resume via transport.control('play')
-- Configurable delay before auto-resume (default 2-3 seconds)
-- Logs all watchdog activity for diagnostics
-- Only active for the KitchenPi zone, only for live radio content
+Versions:
+- **1.3.1 (7 Dec 2026):** fixed leaked resume timers. A stop burst (stops ~1.5 s
+  apart) left an old timer running that resumed mid-burst; the next stop then
+  fell inside the rearm window and the watchdog gave up, leaving the zone
+  stopped. Now only one timer is live and the resume fires `RESUME_DELAY_MS`
+  after the last stop. Replayed the 09:48 burst in a harness at 1/10 scale:
+  old code left the zone stopped, new code resumed once.
+- **1.4.0 (8 Dec 2026):** resume after a Roon Core restart. A Core restart
+  produces no playing -> stopped transition (the zone disappears and returns
+  already stopped), so the stop logic never fired. `roon.js` 1.1.0 now calls
+  `watchdog.onCoreUnpaired()` (before clearing its zone map) and
+  `watchdog.onZoneAppeared()`. If KitchenPi was playing radio (or had a
+  resume pending) in direct mode at the unpair, it is resumed
+  `CORE_RESUME_DELAY_MS` after the zone returns, if within
+  `CORE_RESUME_WINDOW_MS`. Not resumed: indirect mode, already stopped, late
+  return, zone returned playing, a bridge stop in the settle window, watchdog
+  disabled. A confirmation or `*** ... did NOT start playback ***` is logged
+  10 s after `play`; the result is in the status JSON under `coreResume`.
+  Tested only against a stubbed Roon API (11 scenarios). **Not yet verified on
+  a real Core restart. In particular it is unknown whether Roon keeps the
+  KitchenPi radio queue across a restart, so `play` may do nothing.** If the
+  log shows that, the candidate fix (v1.4.1) is to replay the last preset.
+- **1.3.0:** control-mode model and late log re-check.
 
-### Dockerisation (AFTER Layer 3)
+## Diagnosis history: why KitchenPi stops
 
-Wrap the tested bridge in a Docker container using `network_mode: host`
-(required for Roon SOOD discovery), deploy via Portainer on WWMS,
-persistent volume for Roon pairing token.
+Original hypothesis (April 2026, unconfirmed and not supported by the
+evidence below): a rogue pause from a Roon remote reconnecting or AirPlay
+probing. An earlier Roon support ticket was mentioned in April; its status is
+not recorded here.
 
-## Environment
+Log line meanings: `OnPlayFeedback StoppedEndOfMediaNatural/Unnatural` look
+stream-originated; plain `Stopped` looks like a commanded stop. (Reading of
+the logs, not confirmed by Roon.)
 
-- **Host:** WWMS (Ubuntu headless server, primary purpose: staging/media)
-- **Code location:** `/opt/roon-radio-bridge/`
-- **Node:** 20 LTS from NodeSource (not installed yet)
-- **Port:** 33262 (same as existing bridge; different host avoids conflict)
-- **Backup:** `/opt` is backed up to WWNAS via Duplicati
+- **5-10 Nov 2026:** about 20 `EndOfMedia` events on KitchenPi only
+  (17 Natural, 3 Unnatural). Marcus had seen no stops for months before.
+  Cause unverified; those logs have rolled off. On 10 Nov Marcus
+  changed `REARM_WINDOW_MS` from 30000 to 10000.
+- **20 Nov - 6 Dec:** about four genuine stream stops in the watchdog log.
+- **7 Dec 09:28-09:48:** first symptom "Too many dropouts", then repeated HLS
+  404s on the same live-edge segment across all CDN variants, with no Core
+  stall (Roon `[stats]` showed continuous small GC pauses). Cause undetermined:
+  BBC/Akamai gap, Roon's HLS handling, or the path to the Pi. Within the
+  retained logs the HLS failures occurred only in this window. The watchdog
+  gave up mid-burst because of the timer bug fixed in 1.3.1.
+- **8 Dec 09:38:** the Roon Server process restarted (memory 2874 MB -> 220 MB,
+  log gap 09:38:33-09:38:59), preceded by 98 `Updates changed` messages to
+  client sessions, and the new process is build 1727. Most likely a Roon
+  update install; who triggered it is unknown. `no ipv4` startup lines are
+  unexplained, so a full OS reboot is not ruled out. The bridge saw one
+  unpair/re-pair; KitchenPi was silent about 11 minutes until Marcus
+  restarted it at the touchscreen (09:50:12). This is what 1.4.0 addresses.
+  Earlier statements in the investigation that the Core had not restarted,
+  that a Core stall or GC pause caused the 7 Dec burst, and that memory was
+  exhausted were all retracted.
 
-## Roon Setup
+## Open items
 
-- **Extension ID:** `marcus.roon-radio-bridge` (distinct from st0g1e's
-  `st0g1e.roon-http-api`)
-- **Display name:** Roon Radio Bridge
-- **Required services:** RoonApiTransport, RoonApiBrowse
-- **Provided services:** RoonApiStatus, RoonApiSettings
-- **Settings UI:** 10 preset dropdowns populated from the internet radio
-  hierarchy
-- **Config persistence:** via Roon's own `load_config`/`save_config`
-  mechanism, keyed to the extension ID
+1. **Altair parallel-zone test (running since 09:54 on 8 Dec).** HiFi Altair
+   plays the same Radio 2 as KitchenPi, ungrouped. Both stop together with
+   404/end-of-media: BBC feed or Roon HLS handling. Only KitchenPi:
+   endpoint/Verox/network. Only the Altair: something specific to it. Compare
+   with `grep -nE "zone (KitchenPi|HiFi Altair)\] (OnPlayFeedback Stopped|Track Stopped Due)" RoonServer_log*.txt`
+   in the Roon Logs folder; ignore stops that coincide with Core outages. If
+   both stop together, a canary script on WWMS fetching the same BBC playlist
+   and logging non-200 segment responses is the next step.
+2. **Roon support request: on hold** until the test and a few days of
+   monitoring add evidence. When revised: drop the 8 Dec restart (likely an
+   update); drop the claim that the feed was healthy at 21:11:50 on 10 Nov
+   (not established); describe the 5-10 Nov cluster, the few events 20 Nov -
+   6 Dec, and the 7 Dec 404 burst. Zip the Roon Logs folder first: logs rotate
+   (about 4 files/day, about 5 days kept).
+3. **Monitor the ROCK** for a few days (no reboot for now, by Marcus's
+   choice; a reboot would also disturb the Altair test). Optional checks: link
+   status of the ROCK's switch port at 09:38 on 8 Dec; whether anyone approved
+   a Roon update that morning.
+4. **Verify 1.4.0** on the next real Core restart (see above).
+5. Possible later: fix the `UNEXPLAINED STOP` false positives; classify stops
+   from the log's `EndOfMedia` lines instead of the "no command found" test.
 
-## Files (Layer 1)
+## Gotchas
 
-| File                | Purpose                                     |
-|---------------------|---------------------------------------------|
-| `package.json`      | Node dependencies                           |
-| `index.js`          | Entry point, Express server setup           |
-| `roon.js`           | Roon connection, settings, zone tracker     |
-| `routes.js`         | HTTP route mapping                          |
-| `api/transport.js`  | play/pause/stop/volume/mute handlers        |
-| `api/zones.js`      | listZones/getOutputState handlers           |
-| `api/radio.js`      | Preset selection logic                      |
-| `README.md`         | Install and usage instructions              |
-| `KNOWLEDGE.md`      | This file                                   |
+- Roon log format is not stable (the `[stats]` line changed once and flatlined
+  the HA sensors).
+- The ROCK SMB share must be mounted when the container starts.
+- A Portainer redeploy without "Re-pull image" runs the old code.
+- Rebuilding the container orphans the Portainer-integration entity in HA.
 
-## Status
+## Files
 
-- **Layer 1:** Code complete, ready to install and test on WWMS
-- **Layer 2:** Not started
-- **Layer 3:** Not started
-
-## Next Actions
-
-1. Install Node 20 on WWMS
-2. Deploy Layer 1 code to `/opt/roon-radio-bridge/`
-3. Run `npm install` and `node index.js`
-4. Enable extension in Roon, configure presets
-5. Test all routes from a browser/curl before switching the Arduino over
-6. Update Arduino `HOST_NAME` to `wwms.local` (in separate Arduino project)
-7. Observe for a few days, then proceed to Layer 2
+See the table in `README.md`.

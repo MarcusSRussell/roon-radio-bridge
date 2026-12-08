@@ -1,183 +1,103 @@
 # Roon Radio Bridge
 
-HTTP bridge between the KitchenPi Arduino controller and Roon ROCK.
-A cleaned-up replacement for the original st0g1e Node.js Roon HTTP API,
-purpose-built for this setup.
-
+**Application:** Roon Radio Bridge
 **Author:** Marcus Russell
-**Version:** 1.0.0 (Layer 1 — drop-in replacement)
-**Date:** 10 April 2026
+**Date:** 8 December 2026
+**Version:** README 2.0.0 (describes bridge with watchdog 1.4.0, config 1.5.0)
 
-## Architecture Roadmap
+HTTP bridge between the KitchenPi Arduino controller and the Roon ROCK,
+plus a watchdog that keeps the KitchenPi live-radio zone playing. It runs
+as a Docker container on WWMS, deployed from this repository by Portainer.
 
-The bridge is being built in three layers so each can be tested independently
-before moving on:
+## What it does
 
-- **Layer 1 (this version)** — Drop-in HTTP bridge. All routes the Arduino
-  needs, in a cleaner modular structure. Tracks zone state transitions in
-  memory as preparation for later layers but does not act on them.
-- **Layer 2 (planned)** — Roon log-tailing module. Reads
-  `RoonServer_log.txt` from the ROCK SMB share to observe API transport
-  commands from all sources (bridge, touchscreen, Roon app, extensions).
-  This gives the bridge visibility it can't get from the Roon API alone.
-- **Layer 3 (planned)** — Live radio stream watchdog. When the KitchenPi
-  zone transitions to stopped, the watchdog cross-references the log to
-  determine whether the stop was triggered by any legitimate API command.
-  If not, it auto-resumes the stream to work around the Roon live-radio
-  stop bug.
+- **HTTP API** (`/roonAPI/...`) used by the Arduino, the RoPieee/Verox
+  touchscreen integration and Home Assistant: zone/output state, transport
+  control, volume/mute, and selection of the 10 internet-radio presets
+  configured in Roon (Settings > Extensions > Roon Radio Bridge).
+- **Log tailer** (`logTail.js`) reads `RoonServer_log.txt` from the ROCK's
+  SMB share so the bridge can see transport commands from every Roon client.
+- **Watchdog** (`watchdog.js`) auto-resumes KitchenPi when a live radio
+  stream stops with no command from anyone, and (from 1.4.0) after a Roon
+  Core restart. See `KNOWLEDGE.md` for the logic and history.
+- **Roon health stats** (`/roonAPI/stats`) parsed from the `[stats]` log
+  line, polled by Home Assistant. See `HA_STATS_REPORTING.md`.
 
-Dockerisation will follow once Layer 3 is proven on the native install.
+## Where things live
 
-## Running Alongside the Existing Bridge
+| Thing                  | Location                                                       |
+|------------------------|----------------------------------------------------------------|
+| Source code (master)   | GitHub `MarcusSRussell/roon-radio-bridge`, branch `main`       |
+| Local working clone    | `~/Developer/roon-radio-bridge` on the Mac (GitHub Desktop)    |
+| Running container      | `roon-radio-bridge` on WWMS, managed by a Portainer stack      |
+| Roon pairing state     | `/opt/roon-radio-bridge/roon-config/` on WWMS (**do not delete**) |
+| Roon logs (read-only)  | ROCK SMB share, mounted on WWMS at `/mnt/rock-logs`            |
+| Status page            | `http://wwms.local:33262/roonAPI/watchdog/status`              |
 
-The existing Node.js bridge runs on `roonem2.local:33262`. This new bridge
-runs on `wwms.local:33262`. Because the hostnames differ, both can run in
-parallel during testing. The Arduino can be switched between them by
-updating the `HOST_NAME` constant in the firmware.
+There is no longer a working copy of the code on WWMS: edit locally, push,
+redeploy.
 
-The new bridge registers with Roon using extension ID
-`marcus.roon-radio-bridge`, distinct from the original's
-`st0g1e.roon-http-api`, so Roon treats them as entirely separate extensions.
-Both can be enabled simultaneously. They do not share configuration.
+## Making a change
 
-## Installation on WWMS
+1. Edit in the local clone. Every file starts with a header comment block
+   (file name, application, author, date, version comment, description);
+   update the version and add a version comment line.
+2. Check syntax: `node --check <file>.js`.
+3. Commit and push to `main` with GitHub Desktop.
+4. In Portainer: **Stacks > roon-radio-bridge > Pull and redeploy**, with
+   **Re-pull image and redeploy** ticked (the Dockerfile copies the source
+   into the image, so a redeploy without a re-pull runs the old code).
+5. Confirm in the container log, e.g. `docker logs roon-radio-bridge`.
 
-### 1. Install Node.js 20 LTS
+Environment variables (watchdog tuning, zone IDs, paths) are changed in the
+stack's **Environment variables** panel in Portainer, not in the repo. See
+`LAYER4_DEPLOY.md` for the full table.
 
-WWMS does not currently have Node.js installed. Install from NodeSource
-(the cleanest route on Ubuntu; the default apt package is typically well
-behind):
-
-```bash
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt-get install -y nodejs
-node --version    # should show v20.x
-npm --version
-```
-
-### 2. Deploy the bridge
-
-```bash
-sudo mkdir -p /opt/roon-radio-bridge
-sudo chown $USER:$USER /opt/roon-radio-bridge
-# Copy this directory's contents into /opt/roon-radio-bridge
-cd /opt/roon-radio-bridge
-npm install
-```
-
-The `npm install` step downloads the Roon API modules from GitHub and
-Express from npm. It may take a minute or two on first run.
-
-### 3. Run manually for testing
-
-```bash
-cd /opt/roon-radio-bridge
-node index.js
-```
-
-You should see output similar to:
-
-```
-[bridge] Roon Radio Bridge v1.0.0 listening on port 33262
-[bridge] Routes available at http://wwms.local:33262/roonAPI/...
-[roon] Discovery started
-```
-
-When Roon finds and pairs with the extension, you will also see:
-
-```
-[roon] Paired with core: <your core name>
-[zone] KitchenPi: playing -> stopped (radio)
-[zone] HiFi Altair: stopped -> playing
-```
-
-The `[zone]` lines are the zone state tracker in action — this is the
-infrastructure Layer 3's watchdog will later consume.
-
-Stop the bridge with Ctrl-C.
-
-### 4. Enable the extension in Roon
-
-1. Open any Roon client (desktop app, mobile, or web UI)
-2. Go to **Settings > Extensions**
-3. Find **Roon Radio Bridge** in the list (it will appear within a few
-   seconds of the bridge starting)
-4. Click **Enable**
-
-### 5. Configure presets
-
-Presets must be configured before the Arduino can select stations by
-number.
-
-1. **Settings > Extensions > Roon Radio Bridge > Settings**
-2. For each of the 10 preset slots, select a station from the dropdown.
-   The dropdown is populated from your Roon internet radio library, so you
-   can only choose stations Roon already knows about.
-3. Click **Save**
-
-You should see `[roon] Preset configuration saved` in the bridge console.
-
-## Quick Test
+## Quick test
 
 From any machine on the LAN:
 
 ```bash
-# List all Roon zones (works immediately once paired)
 curl http://wwms.local:33262/roonAPI/listZones
-
-# Check core info
 curl http://wwms.local:33262/roonAPI/getCore
-
-# Check the state of the KitchenPi output (substitute the real ID)
-curl 'http://wwms.local:33262/roonAPI/getOutputState?outputId=1701058455ab643a92313693b022837e196a'
+curl http://wwms.local:33262/roonAPI/watchdog/status
 ```
 
-These three calls exercise the pairing, the transport service, and the
-zone-by-output-id lookup — enough to confirm the bridge is functioning.
+## Watchdog endpoints
 
-## Switching the Arduino Over
+| Path                          | Purpose                                      |
+|-------------------------------|----------------------------------------------|
+| `/roonAPI/watchdog/status`    | Current mode, last events, `coreResume` block |
+| `/roonAPI/watchdog/enable`    | Enable the watchdog at runtime               |
+| `/roonAPI/watchdog/disable`   | Disable it (cancels pending resumes)         |
 
-Once you're satisfied the new bridge works, update the Arduino firmware:
-
-```c
-char HOST_NAME[] = "wwms.local";
-// HTTP_PORT stays at 33262
-```
-
-The Arduino code is being updated in a separate project conversation to
-repurpose the RHS encoder long-press for this purpose — see that thread for
-details. No other Arduino changes are required.
-
-## Running as a systemd Service (Later)
-
-Once testing is complete, the bridge should run as a systemd service so it
-starts on boot and restarts on failure. A unit file will be provided in a
-follow-up step. For now, running manually under `node index.js` (perhaps
-inside `tmux` or `screen` for persistence) is fine.
+A runtime disable is lost when the container restarts.
 
 ## Files
 
-| File                | Purpose                                          |
-|---------------------|--------------------------------------------------|
-| `package.json`      | Node dependencies                                |
-| `index.js`          | Entry point, Express server setup                |
-| `roon.js`           | Roon API connection, settings, zone tracker      |
-| `routes.js`         | HTTP URL path mapping                            |
-| `api/transport.js`  | play/pause/stop/volume/mute handlers             |
-| `api/zones.js`      | listZones/getOutputState etc handlers            |
-| `api/radio.js`      | Internet radio preset selection                  |
-| `README.md`         | This file                                        |
+| File                  | Version | Purpose                                              |
+|-----------------------|---------|------------------------------------------------------|
+| `index.js`            | 1.1.0   | Entry point, Express server                          |
+| `roon.js`             | 1.1.0   | Roon connection, settings, zone tracker, watchdog hooks |
+| `routes.js`           | 1.1.0   | HTTP URL path mapping                                |
+| `watchdog.js`         | 1.4.0   | Live radio watchdog and Core-restart resume          |
+| `bridgeCommands.js`   | 1.3.0   | Records commands this bridge issued                  |
+| `logTail.js`          | 1.2.0   | Roon log tailer                                      |
+| `roonStats.js`        | 2.1.0   | Parses `[stats]` log lines for Home Assistant        |
+| `config.js`           | 1.5.0   | All settings, read from environment variables        |
+| `api/transport.js`    | 1.3.0   | play/pause/stop/volume/mute handlers                 |
+| `api/zones.js`        | 1.0.0   | listZones/getOutputState etc.                        |
+| `api/radio.js`        | 1.0.0   | Internet radio preset selection                      |
+| `Dockerfile`          | -       | Node 20 Alpine image                                 |
+| `docker-compose.yml`  | -       | Portainer stack definition and env var defaults      |
+| `LAYER4_DEPLOY.md`    | -       | Portainer stack set-up and environment variables     |
+| `HA_STATS_REPORTING.md` | -     | Home Assistant stats sensors                         |
+| `KNOWLEDGE.md`        | -       | Project knowledge: history, findings, status         |
 
-## Differences from the Original Bridge
+## History note
 
-- Modular structure: one file per concern rather than a single 767-line
-  `roonAPI.js`
-- Unused routes removed: browse navigation, timers, image serving, and
-  several broken/unreferenced handlers have been dropped. Only the routes
-  the Arduino actually calls remain.
-- Zone subscription is no longer a no-op. It now maintains a state tracker
-  that logs transitions and will be consumed by Layer 3.
-- Clean error handling: all handlers return HTTP 503 if the bridge is not
-  paired with a Roon core, rather than crashing on null dereferences.
-- Standalone extension ID so it coexists with the existing bridge during
-  migration.
+The bridge started (April 2026) as a cleaned-up replacement for the
+original st0g1e Node.js Roon HTTP API. During migration it ran alongside the
+old bridge under a different extension ID (`marcus.roon-radio-bridge` vs
+`st0g1e.roon-http-api`). Early versions of this README described installing
+Node natively on WWMS and running `node index.js`; that route is obsolete.

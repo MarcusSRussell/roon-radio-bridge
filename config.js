@@ -3,8 +3,14 @@
  * File:        config.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        14 April 2026
- * Version:     1.4.0 (Layer 4)
+ * Date:        8 December 2026
+ * Version:     1.5.0 (Layer 4)
+ *
+ * Version comment:
+ *   1.5.0 - Added CORE_RESUME_ENABLED, CORE_RESUME_WINDOW_MS and
+ *           CORE_RESUME_DELAY_MS for the watchdog's resume-after-Core-restart
+ *           feature (watchdog.js 1.4.0).
+ *   1.4.0 - Layer 4: configuration via environment variables.
  *
  * Description:
  *   Centralised configuration. All tunable values can be overridden via
@@ -60,6 +66,17 @@ module.exports = {
   RESUME_DELAY_MS:     envInt ('RESUME_DELAY_MS',     2500),
   COMMAND_LOOKBACK_MS: envInt ('COMMAND_LOOKBACK_MS', 3000),
   REARM_WINDOW_MS:     envInt ('REARM_WINDOW_MS',     30000),
+
+  // Resume-after-Core-restart. If the Roon Core goes away while KitchenPi is
+  // playing radio in direct mode (e.g. a Roon update restarts it), resume
+  // playback once the Core is back and the zone has reappeared.
+  // Only active when AUTO_RESUME_ENABLED is also true.
+  CORE_RESUME_ENABLED:   envBool('CORE_RESUME_ENABLED',   true),
+  // Give up if the Core takes longer than this to come back (default 15 min),
+  // so a ROCK that is off overnight never starts the radio at 3 am.
+  CORE_RESUME_WINDOW_MS: envInt ('CORE_RESUME_WINDOW_MS', 900000),
+  // Settle time between the zone reappearing and the play command.
+  CORE_RESUME_DELAY_MS:  envInt ('CORE_RESUME_DELAY_MS',  5000),
 
   // Log tailer
   LOG_PATH:             envString('LOG_PATH', '/mnt/rock-logs/RoonServer/Logs/RoonServer_log.txt'),

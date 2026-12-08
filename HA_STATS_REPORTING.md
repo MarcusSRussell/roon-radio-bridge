@@ -138,10 +138,13 @@ These are no longer used by the bridge, but nothing breaks if left as-is:
 
 ## Status / Next Steps
 
-1. Merge these changes (same workflow as before: copy files into
-   `/opt/roon-radio-bridge`, `git add`/`commit`/`push`, then "Pull and
-   redeploy" with "Re-pull image and redeploy" checked in Portainer, since
-   `routes.js`/`index.js`/`roonStats.js`/`config.js` all changed).
+1. Merge these changes (current workflow: edit in the local clone, commit
+   and push with GitHub Desktop, then "Pull and redeploy" with "Re-pull
+   image and redeploy" checked in Portainer, since
+   `routes.js`/`index.js`/`roonStats.js`/`config.js` all changed. See
+   `README.md`. This step was originally done by copying files into
+   `/opt/roon-radio-bridge` on WWMS; that working copy was retired on
+   7 December 2026).
 2. After redeploy, `curl http://192.168.1.103:33262/roonAPI/stats` to
    confirm the new route works and returns real numbers.
 3. Set up the RESTful integration in HA as above.

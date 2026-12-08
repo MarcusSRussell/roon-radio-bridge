@@ -48,6 +48,15 @@ services:
       # switches to indirect mode.
       REARM_WINDOW_MS: ${REARM_WINDOW_MS:-30000}
 
+      # Resume KitchenPi after the Roon Core restarts (e.g. a Roon update)
+      # if it was playing radio in direct mode just before the Core dropped.
+      # Needs AUTO_RESUME_ENABLED=true as well. The window is how long the
+      # Core may take to come back before the bridge gives up (ms); the
+      # delay is the settle time after the zone reappears (ms).
+      CORE_RESUME_ENABLED:   ${CORE_RESUME_ENABLED:-true}
+      CORE_RESUME_WINDOW_MS: ${CORE_RESUME_WINDOW_MS:-900000}
+      CORE_RESUME_DELAY_MS:  ${CORE_RESUME_DELAY_MS:-5000}
+
       # How far back to look in the bridge/log trackers when attributing
       # a stop event.
       COMMAND_LOOKBACK_MS: ${COMMAND_LOOKBACK_MS:-3000}

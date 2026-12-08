@@ -3,8 +3,15 @@
  * File:        roon.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        10 April 2026
- * Version:     1.0.0
+ * Date:        8 December 2026
+ * Version:     1.1.0
+ *
+ * Version comment:
+ *   1.1.0 - Tell the watchdog when the Core unpairs and when a zone first
+ *           appears (new or after a re-pair), so it can resume KitchenPi
+ *           after a Core restart. Zones that reappear after a re-pair have
+ *           no previous state, so they never produced a transition before.
+ *   1.0.0 - Initial version.
  *
  * Description:
  *   Roon API connection management. Handles core pairing, the transport
@@ -78,6 +85,9 @@ const roon = new RoonApi({
 
   core_unpaired: (core) => {
     console.log(`[roon] Unpaired from core: ${core.display_name}`);
+    // Must run BEFORE zoneStates is cleared: the watchdog needs the last
+    // known KitchenPi state to decide whether to resume after the re-pair.
+    notifyWatchdog('onCoreUnpaired');
     state.core      = null;
     state.transport = null;
     state.browser   = null;
@@ -203,6 +213,12 @@ function updateZoneState(zone) {
   };
   state.zoneStates.set(zone.zone_id, current);
 
+  // First sight of this zone (startup, or re-pair after the Core came back).
+  // There is no previous state, so no transition is logged below.
+  if (!prev) {
+    notifyWatchdog('onZoneAppeared', zone.zone_id, current.state);
+  }
+
   // Log state transitions for diagnostics
   if (prev && prev.state !== current.state) {
     const radioTag = isRadio ? ' (radio)' : '';
@@ -216,6 +232,17 @@ function updateZoneState(zone) {
     } catch (err) {
       // Watchdog module not available - no-op
     }
+  }
+}
+
+// Call a watchdog hook. Lazy-require to avoid a circular dependency at module
+// load time. Errors are logged (not swallowed) so a watchdog bug is visible.
+function notifyWatchdog(hook, ...args) {
+  try {
+    const watchdog = require('./watchdog');
+    watchdog[hook](...args);
+  } catch (err) {
+    console.log(`[roon] watchdog.${hook} failed: ${err.message}`);
   }
 }
 
