@@ -49,7 +49,7 @@ services:
       REARM_WINDOW_MS: ${REARM_WINDOW_MS:-30000}
 
       # Resume KitchenPi after the Roon Core restarts (e.g. a Roon update)
-      # if it was playing radio in direct mode just before the Core dropped.
+      # if it was playing radio just before the Core dropped.
       # Needs AUTO_RESUME_ENABLED=true as well. The window is how long the
       # Core may take to come back before the bridge gives up (ms); the
       # delay is the settle time after the zone reappears (ms).

@@ -4,9 +4,11 @@
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
  * Date:        8 December 2026
- * Version:     1.5.0 (Layer 4)
+ * Version:     1.5.1 (Layer 4)
  *
  * Version comment:
+ *   1.5.1 - Comment only: Core-restart resume no longer needs direct mode
+ *           (watchdog.js 1.4.1).
  *   1.5.0 - Added CORE_RESUME_ENABLED, CORE_RESUME_WINDOW_MS and
  *           CORE_RESUME_DELAY_MS for the watchdog's resume-after-Core-restart
  *           feature (watchdog.js 1.4.0).
@@ -68,7 +70,7 @@ module.exports = {
   REARM_WINDOW_MS:     envInt ('REARM_WINDOW_MS',     30000),
 
   // Resume-after-Core-restart. If the Roon Core goes away while KitchenPi is
-  // playing radio in direct mode (e.g. a Roon update restarts it), resume
+  // playing radio (e.g. a Roon update restarts it), resume
   // playback once the Core is back and the zone has reappeared.
   // Only active when AUTO_RESUME_ENABLED is also true.
   CORE_RESUME_ENABLED:   envBool('CORE_RESUME_ENABLED',   true),

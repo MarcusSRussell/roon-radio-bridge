@@ -4,9 +4,20 @@
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
  * Date:        8 December 2026
- * Version:     1.4.0 (Layer 3 v2)
+ * Version:     1.4.1 (Layer 3 v2)
  *
  * Version comment:
+ *   1.4.1 - Core-restart resume no longer requires direct mode (this changes
+ *           the 1.4.0 behaviour described below). Verified on 8 Dec 2026: the
+ *           resume works (the radio queue survives a Core restart), but
+ *           controlMode is not persisted and resets to 'indirect' whenever
+ *           the bridge restarts, so a radio started from the touchscreen
+ *           before a redeploy was not resumed. "KitchenPi was playing live
+ *           radio when the Core dropped" is enough: a stop from the midnight
+ *           stop-all, the Roon app, the Arduino or the touchscreen leaves the
+ *           zone stopped BEFORE any restart, so it never creates the intent.
+ *           Safety is kept by also cancelling if a stop command from any
+ *           source (bridge or Roon log) arrives in the settle delay.
  *   1.4.0 - Resume after a Roon Core restart. When the Core goes away
  *           (e.g. a Roon update) KitchenPi was previously left silent until
  *           someone pressed play: the zone disappears and returns already
@@ -96,13 +107,16 @@
  *   its zone map) and onZoneAppeared() (when a zone is first seen again).
  *
  *     unpair  : if KitchenPi is playing/loading radio (or had a resume
- *               pending) AND controlMode is direct -> remember the intent.
+ *               pending) -> remember the intent. Control mode is NOT
+ *               consulted (1.4.1).
  *     appears : if the intent is younger than CORE_RESUME_WINDOW_MS and the
  *               zone is stopped -> play after CORE_RESUME_DELAY_MS.
  *               If the zone is already playing, the intent is dropped.
  *
- *   Why direct mode matters: the nightly stop-all and Roon-app stops put the
- *   watchdog in indirect mode, so they are never overridden.
+ *   Why no direct-mode check: a deliberate stop (nightly stop-all, Roon app,
+ *   Arduino, touchscreen) leaves the zone stopped before the Core restarts,
+ *   so no intent is recorded. A stop that arrives during the settle delay
+ *   cancels the resume.
  * ===========================================================================
  */
 
@@ -421,12 +435,12 @@ function onCoreUnpaired() {
   const wasPlaying = zs && (zs.state === 'playing' || zs.state === 'loading');
   const wasActive  = (zs && zs.isRadio) && (wasPlaying || hadPendingResume);
 
-  if (wasActive && controlMode === 'direct') {
+  if (wasActive) {
     coreResumeIntentAt = Date.now();
-    console.log(`[watchdog] Core unpaired while KitchenPi was ${hadPendingResume ? 'stopping (resume pending)' : zs.state} in direct mode - will resume if the Core returns within ${Math.round(CORE_RESUME_WINDOW_MS / 1000)}s`);
+    console.log(`[watchdog] Core unpaired while KitchenPi was ${hadPendingResume ? 'stopping (resume pending)' : zs.state} (mode ${controlMode}) - will resume if the Core returns within ${Math.round(CORE_RESUME_WINDOW_MS / 1000)}s`);
   } else {
     clearCoreResume();
-    console.log(`[watchdog] Core unpaired - no resume intended (KitchenPi ${zs ? zs.state : 'unknown'}${zs && !zs.isRadio ? ', not radio' : ''}, mode ${controlMode})`);
+    console.log(`[watchdog] Core unpaired - no resume intended (KitchenPi ${zs ? zs.state : 'unknown'}${zs && !zs.isRadio ? ', not radio' : ''})`);
   }
 }
 
@@ -471,7 +485,6 @@ function attemptCoreResume() {
 
   if (intentAt === null)  return fail('intent cleared');
   if (!enabled)           return fail('watchdog disabled');
-  if (controlMode !== 'direct') return fail('no longer in direct mode');
   if (!roonState.transport)     return fail('transport service unavailable');
 
   const zone = roonState.transport.zone_by_zone_id(KITCHEN_PI_ZONE_ID);
@@ -482,6 +495,15 @@ function attemptCoreResume() {
   if (bridgeCommands.isRecent(KITCHEN_PI_ZONE_ID,   CORE_RESUME_DELAY_MS + COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS) ||
       bridgeCommands.isRecent(KITCHEN_PI_OUTPUT_ID, CORE_RESUME_DELAY_MS + COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS)) {
     return fail('stop command from the bridge during the settle delay');
+  }
+
+  // A stop from any other client (Roon app, extension) in the settle delay
+  // also means "off". Needs the log tailer to have caught up; if it has not,
+  // this check simply finds nothing.
+  const logStop = logTail.findRecentCommand(KITCHEN_PI_ZONE_ID,   CORE_RESUME_DELAY_MS + COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS) ||
+                  logTail.findRecentCommand(KITCHEN_PI_OUTPUT_ID, CORE_RESUME_DELAY_MS + COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS);
+  if (logStop) {
+    return fail(`stop command from ${logStop.clientIp.split(':')[0]} during the settle delay`);
   }
 
   console.log('[watchdog] Resuming KitchenPi after Core restart');

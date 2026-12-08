@@ -3,9 +3,11 @@
 **Application:** Roon Radio Bridge
 **Author:** Marcus Russell
 **Date:** 8 December 2026
-**Version:** 2.0.0 (describes bridge with watchdog 1.4.0)
+**Version:** 2.1.0 (describes bridge with watchdog 1.4.1)
 
 Version comment:
+- 2.1.0 - 1.4.0 verified on a real Core restart; added watchdog 1.4.1
+  (Core-restart resume no longer needs direct mode).
 - 2.0.0 - Rewritten. The 1.0.0 file (April 2026) described a Layer 1 bridge
   not yet installed. All four layers are now built and deployed; this file
   records the current state, the diagnosis history of the KitchenPi stops,
@@ -84,6 +86,17 @@ Versions:
   stopped. Now only one timer is live and the resume fires `RESUME_DELAY_MS`
   after the last stop. Replayed the 09:48 burst in a harness at 1/10 scale:
   old code left the zone stopped, new code resumed once.
+- **1.4.1 (8 Dec 2026):** the Core-restart resume no longer requires direct
+  mode. Reason: `controlMode` is not persisted and resets to `indirect` on every
+  bridge restart, so a radio started from the touchscreen before a redeploy
+  was not resumed in the first test (log: `Core unpaired - no resume
+  intended (KitchenPi playing, mode indirect)`). A deliberate stop (nightly
+  stop-all, Roon app, Arduino, touchscreen) leaves the zone stopped before
+  the Core restarts, so it never creates the intent; a stop from the bridge
+  or from any client visible in the Roon log during the settle delay cancels
+  the resume. Harness-tested (12 scenarios incl. Roon-app stop); not yet
+  seen on a real restart. The normal unexplained-stop path still needs direct
+  mode.
 - **1.4.0 (8 Dec 2026):** resume after a Roon Core restart. A Core restart
   produces no playing -> stopped transition (the zone disappears and returns
   already stopped), so the stop logic never fired. `roon.js` 1.1.0 now calls
@@ -95,10 +108,14 @@ Versions:
   return, zone returned playing, a bridge stop in the settle window, watchdog
   disabled. A confirmation or `*** ... did NOT start playback ***` is logged
   10 s after `play`; the result is in the status JSON under `coreResume`.
-  Tested only against a stubbed Roon API (11 scenarios). **Not yet verified on
-  a real Core restart. In particular it is unknown whether Roon keeps the
-  KitchenPi radio queue across a restart, so `play` may do nothing.** If the
-  log shows that, the candidate fix (v1.4.1) is to replay the last preset.
+  Tested against a stubbed Roon API (11 scenarios), then on a real Core
+  restart on 8 Dec 2026 (13:49): the Core dropped, KitchenPi reappeared
+  stopped 21 s later, `play` 5 s after that started the radio and the
+  watchdog logged `confirmed - KitchenPi is playing`. **So the KitchenPi radio
+  queue survives a Core restart and a plain `play` is enough** (no need to
+  replay the last preset). That test used a preset-started radio in direct
+  mode; an earlier restart in the same session did not resume because the
+  bridge had just been redeployed and was in indirect mode (fixed in 1.4.1).
 - **1.3.0:** control-mode model and late log re-check.
 
 ## Diagnosis history: why KitchenPi stops
@@ -154,7 +171,7 @@ the logs, not confirmed by Roon.)
    choice; a reboot would also disturb the Altair test). Optional checks: link
    status of the ROCK's switch port at 09:38 on 8 Dec; whether anyone approved
    a Roon update that morning.
-4. **Verify 1.4.0** on the next real Core restart (see above).
+4. **Verify 1.4.1** on the next real Core restart, ideally with a radio started from the touchscreen (see above).
 5. Possible later: fix the `UNEXPLAINED STOP` false positives; classify stops
    from the log's `EndOfMedia` lines instead of the "no command found" test.
 
