@@ -2,10 +2,11 @@
 
 **Application:** Roon Radio Bridge
 **Author:** Marcus Russell
-**Date:** 8 December 2026
-**Version:** 2.1.0 (describes bridge with watchdog 1.4.1)
+**Date:** 29 December 2026
+**Version:** 2.2.0 (describes bridge with watchdog 1.5.0)
 
 Version comment:
+- 2.2.0 - 12 presets, genres as presets, watchdog 1.5.0.
 - 2.1.0 - 1.4.0 verified on a real Core restart; added watchdog 1.4.1
   (Core-restart resume no longer needs direct mode).
 - 2.0.0 - Rewritten. The 1.0.0 file (April 2026) described a Layer 1 bridge
@@ -57,8 +58,20 @@ original st0g1e Node.js Roon HTTP API (April 2026).
 ## Roon setup
 
 - Extension ID `marcus.roon-radio-bridge`; requires Transport and Browse;
-  provides Status and Settings (10 preset dropdowns from the internet radio
-  hierarchy). Config persisted via Roon's `load_config`/`save_config`.
+  provides Status and Settings (12 preset dropdowns in collapsible groups). Config persisted via Roon's `load_config`/`save_config`.
+
+## Presets (29 December 2026)
+
+- 12 presets, for the 12-button remote on Marcus's preamp, which plays to its
+  own endpoint. KitchenPi has 10 buttons. All controllers share the one list.
+- Presets 11 and 12 can hold a genre, saved as `Genre: <name>`. Only top-level
+  genres. `FIRST_GENRE_PRESET` changes where genres start.
+- Roon has no "play genre" call: the bridge steps through Genres > Jazz >
+  Play Genre > Shuffle (`api/genres.js`).
+- Roon draws the settings screen. The API has no scroll option, so the
+  presets are in collapsible groups (1-5, 6-10, 11-12).
+- Each output has its own browse session (`multi_session_key`).
+- Tested with a stubbed Roon API only; not yet run against the real Core.
 
 ## Watchdog (watchdog.js)
 
@@ -70,7 +83,8 @@ On a KitchenPi playing -> stopped transition:
 1. Bridge issued a stop-causing command -> direct, done.
 2. Log shows a stop-causing command from a Direct Control IP -> direct, done.
 3. Log shows one from another IP -> indirect, done.
-4. Nothing found = "UNEXPLAINED STOP". In direct mode: a second unexplained
+4. Not live radio (e.g. a genre) -> the queue ended, no action (1.5.0).
+5. Nothing found = "UNEXPLAINED STOP". In direct mode: a second unexplained
    stop within `REARM_WINDOW_MS` of an auto-resume is treated as deliberate
    (exit direct); otherwise schedule a resume after `RESUME_DELAY_MS`
    (2500). A late log re-check can cancel the resume.
@@ -80,6 +94,11 @@ labelled `UNEXPLAINED` and set `lastBugEventTime` (false positives). Not yet
 changed in code.
 
 Versions:
+- **1.5.0 (29 Dec 2026):** only live radio is auto-resumed. Before, a genre
+  whose queue ended while the watchdog was in direct mode was restarted
+  (reproduced in the harness). Fixed with it, in `api/radio.js` 1.1.0: a preset
+  played on any output put KitchenPi's watchdog into direct mode; now only one
+  played on KitchenPi does.
 - **1.3.1 (7 Dec 2026):** fixed leaked resume timers. A stop burst (stops ~1.5 s
   apart) left an old timer running that resumed mid-burst; the next stop then
   fell inside the rearm window and the watchdog gave up, leaving the zone

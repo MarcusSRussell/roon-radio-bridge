@@ -3,10 +3,14 @@
  * File:        roon.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        8 December 2026
- * Version:     1.1.0
+ * Date:        29 December 2026
+ * Version:     1.2.0
  *
  * Version comment:
+ *   1.2.0 - 12 presets (was 10). Presets from FIRST_GENRE_PRESET (default 11)
+ *           up also offer genres. The settings screen is split into
+ *           collapsible groups, as Roon has no scrolling option for it.
+ *         - Tell the watchdog whether live radio was playing before a stop.
  *   1.1.0 - Tell the watchdog when the Core unpairs and when a zone first
  *           appears (new or after a re-pair), so it can resume KitchenPi
  *           after a Core restart. Zones that reappear after a re-pair have
@@ -36,8 +40,12 @@ const RoonApiBrowse    = require('node-roon-api-browse');
 const RoonApiStatus    = require('node-roon-api-status');
 const RoonApiSettings  = require('node-roon-api-settings');
 
+const genres           = require('./api/genres');
+const config           = require('./config');
+
 const NO_PRESET_VALUE = 'None (disabled)';
-const NUM_PRESETS     = 10;
+const NUM_PRESETS     = 12;
+const PRESETS_PER_GROUP = 5;   // settings screen: 1-5, 6-10, 11-12
 
 // ---------------------------------------------------------------------------
 // Shared state exposed to API route handlers
@@ -48,6 +56,7 @@ const state = {
   transport:   null,
   presets:     null,
   stationList: [],
+  genreList:   [],
   // zone_id -> { state, prevState, isRadio, displayName, nowPlaying, lastChange }
   zoneStates:  new Map()
 };
@@ -96,7 +105,9 @@ const roon = new RoonApi({
 });
 
 // Load saved preset configuration from Roon's config store
-state.presets = roon.load_config('settings') || defaultPresets;
+// The defaults fill in any preset the saved file does not have yet (11 and 12
+// on the first run after the upgrade from 10); saved presets are untouched.
+state.presets = { ...defaultPresets, ...roon.load_config('settings') };
 
 // ---------------------------------------------------------------------------
 // Status service (visible in Roon Settings > Extensions)
@@ -109,7 +120,7 @@ const svcStatus = new RoonApiStatus(roon);
 const svcSettings = new RoonApiSettings(roon, {
   get_settings: (cb) => {
     fetchStationList(() => {
-      cb(makeLayout(state.presets));
+      fetchGenreList(() => cb(makeLayout(state.presets)));
     });
   },
   save_settings: (req, isdryrun, settings) => {
@@ -131,15 +142,43 @@ function makeLayout(settings) {
     layout:    [],
     has_error: false
   };
-  for (let i = 1; i <= NUM_PRESETS; i++) {
+  for (let first = 1; first <= NUM_PRESETS; first += PRESETS_PER_GROUP) {
+    const last  = Math.min(first + PRESETS_PER_GROUP - 1, NUM_PRESETS);
+    const items = [];
+    for (let i = first; i <= last; i++) {
+      items.push({
+        type:    'dropdown',
+        title:   `Preset ${i}`,
+        values:  presetChoices(i),
+        setting: `preset_${i}`
+      });
+    }
     l.layout.push({
-      type:    'dropdown',
-      title:   `Preset ${i}`,
-      values:  state.stationList,
-      setting: `preset_${i}`
+      type:        'group',
+      title:       `Presets ${first} to ${last}`,
+      collapsable: true,   // Roon's spelling
+      items
     });
   }
   return l;
+}
+
+// Choices for one preset. Genres are listed first where they are offered.
+// The other presets show stations only, to keep their lists short.
+function presetChoices(presetNumber) {
+  if (presetNumber < config.FIRST_GENRE_PRESET) return state.stationList;
+  const [none, ...stations] = state.stationList;
+  return [none, ...state.genreList, ...stations];
+}
+
+// Fetch the genres for the settings UI. If this fails the screen still opens,
+// using the list from last time (or stations only).
+function fetchGenreList(cb) {
+  if (!state.browser) return cb();
+  genres.listGenrePresets(state.browser)
+    .then((list) => { state.genreList = list.map(g => ({ title: g, value: g })); })
+    .catch((err) => console.log(`[roon] genre list error: ${err.message}`))
+    .then(cb);
 }
 
 // Fetch the list of available internet radio stations from Roon,
@@ -228,7 +267,7 @@ function updateZoneState(zone) {
     // dependency at module load time.
     try {
       const watchdog = require('./watchdog');
-      watchdog.onZoneTransition(zone.zone_id, prev.state, current.state, zone);
+      watchdog.onZoneTransition(zone.zone_id, prev.state, current.state, zone, prev.isRadio);
     } catch (err) {
       // Watchdog module not available - no-op
     }

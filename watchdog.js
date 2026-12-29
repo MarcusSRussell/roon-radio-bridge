@@ -3,10 +3,13 @@
  * File:        watchdog.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        8 December 2026
- * Version:     1.4.1 (Layer 3 v2)
+ * Date:        29 December 2026
+ * Version:     1.5.0 (Layer 3 v2)
  *
  * Version comment:
+ *   1.5.0 - Auto-resume only applies to live radio. Library music (e.g. a
+ *           genre) stops when its queue ends, which looked like an
+ *           unexplained stop and could have been restarted.
  *   1.4.1 - Core-restart resume no longer requires direct mode (this changes
  *           the 1.4.0 behaviour described below). Verified on 8 Dec 2026: the
  *           resume works (the radio queue survives a Core restart), but
@@ -83,7 +86,10 @@
  *     3. Does the log show a command from an Indirect Control IP?
  *        Yes -> Indirect Control stop. Switch to indirect, exit here.
  *
- *     4. No command found anywhere. It is the bug (or similar
+ *     4. Was it live radio? If not (e.g. a genre), the queue has simply
+ *        ended. No action.
+ *
+ *     5. No command found anywhere. It is the bug (or similar
  *        invisible source like the Roon app).
  *        If currently in direct mode:
  *          - Two unexplained stops in REARM_WINDOW_MS -> treat as
@@ -174,7 +180,7 @@ function notePresetPlay(presetNumber, stationTitle) {
 /**
  * Called by roon.js on every zone state transition.
  */
-function onZoneTransition(zoneId, prevState, newState, zone) {
+function onZoneTransition(zoneId, prevState, newState, zone, wasRadio) {
   if (zoneId !== KITCHEN_PI_ZONE_ID) return;
   if (!enabled) return;
 
@@ -190,7 +196,7 @@ function onZoneTransition(zoneId, prevState, newState, zone) {
   }
 
   if (prevState === 'playing' && newState === 'stopped') {
-    handleStopEvent(zone);
+    handleStopEvent(zone, wasRadio);
   }
 }
 
@@ -271,7 +277,7 @@ function handlePlayEvent() {
 // not get mistakenly credited as the cause of a stop event.
 const STOP_CAUSING_CONTROLS = ['stop', 'pause', 'playpause'];
 
-function handleStopEvent(zone) {
+function handleStopEvent(zone, wasRadio) {
   // Step 1: did this bridge itself issue a stop-causing command?
   if (bridgeCommands.isRecent(KITCHEN_PI_ZONE_ID,   COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS) ||
       bridgeCommands.isRecent(KITCHEN_PI_OUTPUT_ID, COMMAND_LOOKBACK_MS, STOP_CAUSING_CONTROLS)) {
@@ -306,7 +312,14 @@ function handleStopEvent(zone) {
     }
   }
 
-  // Step 4: no command found - this is the bug (or an invisible source
+  // Step 4: only live radio is protected. wasRadio describes the zone while it
+  // was still playing; a stopped zone no longer shows what it was.
+  if (!wasRadio) {
+    console.log('[watchdog] Stop was not live radio (end of queue?) - no action taken');
+    return;
+  }
+
+  // Step 5: no command found - this is the bug (or an invisible source
   // like the Roon app).
   lastBugEventTime = new Date().toISOString();
   console.log(`[watchdog] *** UNEXPLAINED STOP at ${lastBugEventTime} *** (no command from any client)`);

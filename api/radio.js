@@ -3,17 +3,26 @@
  * File:        api/radio.js
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
- * Date:        10 April 2026
- * Version:     1.0.0
+ * Date:        29 December 2026
+ * Version:     1.1.0
+ *
+ * Version comment:
+ *   1.1.0 - A preset can hold a genre (see api/genres.js) as well as a
+ *           station; the URL is the same for both.
+ *         - Only a preset played on KitchenPi puts the watchdog into direct
+ *           mode. Before, a preset played on any output did.
+ *         - Each output has its own browse session, so two controllers
+ *           pressing presets together cannot disturb each other.
+ *   1.0.0 - Original version.
  *
  * Description:
- *   HTTP route handler for internet radio preset selection.
+ *   HTTP route handler for preset selection (radio station or genre).
  *
  *   Two modes are supported, matching the original bridge behaviour:
  *
  *     1. By preset number:
  *          /roonAPI/getInternetRadios?preset=N&outputId=...
- *        Plays the station currently configured as preset N in the
+ *        Plays the station or genre currently configured as preset N in the
  *        extension settings (Roon Settings > Extensions > Roon Radio
  *        Bridge).
  *
@@ -31,6 +40,18 @@
 const { state, NO_PRESET_VALUE } = require('../roon');
 const watchdog                   = require('../watchdog');
 const bridgeCommands             = require('../bridgeCommands');
+const genres                     = require('./genres');
+
+// Preset-initiated play: tell the watchdog, but only if it was KitchenPi.
+// The watchdog looks after that zone alone, so a preset played on another
+// output (e.g. the preamp's endpoint) must not change its mode.
+function notePreset(outputId, presetNumber, title) {
+  // Recorded so any state change that follows is attributed to the bridge
+  bridgeCommands.note(outputId, 'play');
+  if (outputId === watchdog.KITCHEN_PI_OUTPUT_ID) {
+    watchdog.notePresetPlay(presetNumber, title);
+  }
+}
 
 function getInternetRadios(req, res) {
   if (!state.transport || !state.browser) {
@@ -61,14 +82,34 @@ function getInternetRadios(req, res) {
     return res.status(400).send({ error: 'Must provide preset or toSearch parameter' });
   }
 
+  // Genre preset: handled by api/genres.js. Only presets can hold a genre.
+  if (presetNumber && genres.isGenrePreset(targetStation)) {
+    genres.playGenrePreset(state.browser, targetStation, outputId)
+      .then((genre) => {
+        if (!genre) {
+          console.log(`[radio] not found: "${targetStation}"`);
+          return res.send({ list: `Not found: ${targetStation}` });
+        }
+        console.log(`[radio] playing "${targetStation}" on ${zone.display_name}`);
+        notePreset(outputId, presetNumber, targetStation);
+        res.send({ list: [genre] });
+      })
+      .catch((err) => {
+        console.log(`[radio] genre error: ${err.message}`);
+        res.status(500).send({ error: `Genre failed: ${err.message}` });
+      });
+    return;
+  }
+
   // Browse the internet radio hierarchy to get the station list
-  const browseOpts = { hierarchy: 'internet_radio', pop_all: true };
+  const session    = { hierarchy: 'internet_radio', multi_session_key: outputId };
+  const browseOpts = { ...session, pop_all: true };
   state.browser.browse(browseOpts, (err) => {
     if (err) {
       console.log('[radio] browse error:', err);
       return res.status(500).send({ error: 'Browse failed' });
     }
-    state.browser.load({ hierarchy: 'internet_radio' }, (err, r) => {
+    state.browser.load(session, (err, r) => {
       if (err) {
         console.log('[radio] load error:', err);
         return res.status(500).send({ error: 'Load failed' });
@@ -86,7 +127,7 @@ function getInternetRadios(req, res) {
       // Drill into the matched station with the target output ID to
       // trigger playback on that zone.
       const playOpts = {
-        hierarchy:         'internet_radio',
+        ...session,
         item_key:          match.item_key,
         zone_or_output_id: outputId
       };
@@ -100,11 +141,7 @@ function getInternetRadios(req, res) {
         // only preset selection represents a deliberate handover to the
         // Direct Control hardware surface.
         if (presetNumber !== undefined && presetNumber !== '') {
-          // Note this as a bridge command against both zone and output
-          // IDs so any subsequent state transitions are correctly
-          // attributed to the bridge.
-          bridgeCommands.note(outputId, 'play');
-          watchdog.notePresetPlay(presetNumber, targetStation);
+          notePreset(outputId, presetNumber, targetStation);
         }
         res.send({ list: [match] });
       });

@@ -2,10 +2,11 @@
 
 **Application:** Roon Radio Bridge
 **Author:** Marcus Russell
-**Date:** 8 December 2026
-**Version:** 2.0.0
+**Date:** 29 December 2026
+**Version:** 2.1.0
 
 Version comment:
+- 2.1.0 - Added `FIRST_GENRE_PRESET`.
 - 2.0.0 - Deployment now builds from the GitHub repository via a Portainer
   "Repository" stack. The original steps (copy a zip to WWMS, extract into
   `/opt/roon-radio-bridge`, `build: /opt/roon-radio-bridge`) are removed:
@@ -41,6 +42,7 @@ Portainer, not in this file.
 | `CORE_RESUME_ENABLED`    | `true`                                       | Resume KitchenPi after a Roon Core restart (watchdog 1.4.0) |
 | `CORE_RESUME_WINDOW_MS`  | `900000`                                     | Give up if the Core takes longer than this to return     |
 | `CORE_RESUME_DELAY_MS`   | `5000`                                       | Settle time after the zone reappears, before `play`      |
+| `FIRST_GENRE_PRESET`     | `11`                                         | Presets from this number up can hold a genre (1 = all)   |
 | `KITCHEN_PI_ZONE_ID`     | `16012544785f8b36a95b4cf93ed846179af7`       | The KitchenPi zone in Roon                               |
 | `KITCHEN_PI_OUTPUT_ID`   | `17012544785f8b36a95b4cf93ed846179af7`       | The KitchenPi output in Roon                             |
 | `LOG_PATH`               | `/mnt/rock-logs/RoonServer/Logs/RoonServer_log.txt` | Roon log file path inside the container           |
