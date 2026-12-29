@@ -65,11 +65,6 @@ services:
       # WWMS itself (this host) and the RoPieee touchscreen.
       DIRECT_CONTROL_IPS: ${DIRECT_CONTROL_IPS:-192.168.1.103,192.168.1.176}
 
-      # ---- Presets ----
-      # Presets from this number up can hold a genre as well as a station.
-      # 1 = all of them.
-      FIRST_GENRE_PRESET: ${FIRST_GENRE_PRESET:-11}
-
       # ---- Zone identifiers ----
       # The KitchenPi zone and output IDs in Roon. Change only if Roon
       # regenerates them (rare - happened once during original dev).

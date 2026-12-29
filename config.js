@@ -4,9 +4,10 @@
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
  * Date:        29 December 2026
- * Version:     1.6.0 (Layer 4)
+ * Version:     1.7.0 (Layer 4)
  *
  * Version comment:
+ *   1.7.0 - Removed FIRST_GENRE_PRESET: every preset now offers genres.
  *   1.6.0 - Added FIRST_GENRE_PRESET.
  *   1.5.1 - Comment only: Core-restart resume no longer needs direct mode
  *           (watchdog.js 1.4.1).
@@ -52,10 +53,6 @@ function envList(name, defaultValue) {
 module.exports = {
   // HTTP port the bridge listens on
   PORT: envInt('BRIDGE_PORT', 33262),
-
-  // Presets from this number up can hold a genre as well as a station.
-  // 1 = all of them; 13 or more = none.
-  FIRST_GENRE_PRESET: envInt('FIRST_GENRE_PRESET', 11),
 
   // KitchenPi zone/output IDs
   KITCHEN_PI_ZONE_ID:   envString('KITCHEN_PI_ZONE_ID',   '16012544785f8b36a95b4cf93ed846179af7'),

@@ -3,7 +3,7 @@
 **Application:** Roon Radio Bridge
 **Author:** Marcus Russell
 **Date:** 29 December 2026
-**Version:** README 2.1.0 (describes bridge with watchdog 1.5.0, config 1.6.0)
+**Version:** README 2.2.0 (describes bridge with watchdog 1.5.0, config 1.7.0)
 
 HTTP bridge between the KitchenPi Arduino controller and the Roon ROCK,
 plus a watchdog that keeps the KitchenPi live-radio zone playing. It runs
@@ -73,10 +73,8 @@ play on:
 http://wwms.local:33262/roonAPI/getInternetRadios?preset=11&outputId=<output ID>
 ```
 
-- Presets 1 to 10 offer radio stations. Presets 11 and 12 also offer Roon's
-  top-level genres, shown as `Genre: Jazz` and so on, which are shuffled.
-- To allow genres on more presets, lower `FIRST_GENRE_PRESET` in Portainer
-  (1 = all of them).
+- Every preset offers the radio stations, then Roon's top-level genres, shown
+  as `Genre: Jazz` and so on. A genre plays shuffled.
 - Output IDs: `http://wwms.local:33262/roonAPI/listOutputs`.
 
 ## Watchdog endpoints
@@ -94,13 +92,13 @@ A runtime disable is lost when the container restarts.
 | File                  | Version | Purpose                                              |
 |-----------------------|---------|------------------------------------------------------|
 | `index.js`            | 1.1.0   | Entry point, Express server                          |
-| `roon.js`             | 1.2.0   | Roon connection, settings, zone tracker, watchdog hooks |
+| `roon.js`             | 1.3.0   | Roon connection, settings, zone tracker, watchdog hooks |
 | `routes.js`           | 1.1.0   | HTTP URL path mapping                                |
 | `watchdog.js`         | 1.5.0   | Live radio watchdog and Core-restart resume          |
 | `bridgeCommands.js`   | 1.3.0   | Records commands this bridge issued                  |
 | `logTail.js`          | 1.2.0   | Roon log tailer                                      |
 | `roonStats.js`        | 2.1.0   | Parses `[stats]` log lines for Home Assistant        |
-| `config.js`           | 1.6.0   | All settings, read from environment variables        |
+| `config.js`           | 1.7.0   | All settings, read from environment variables        |
 | `api/transport.js`    | 1.3.0   | play/pause/stop/volume/mute handlers                 |
 | `api/zones.js`        | 1.0.0   | listZones/getOutputState etc.                        |
 | `api/radio.js`        | 1.1.0   | Preset selection (station or genre)                  |

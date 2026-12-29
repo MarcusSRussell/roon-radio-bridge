@@ -4,9 +4,11 @@
  * Application: Roon Radio Bridge
  * Author:      Marcus Russell
  * Date:        29 December 2026
- * Version:     1.2.0
+ * Version:     1.3.0
  *
  * Version comment:
+ *   1.3.0 - Every preset offers genres, listed after the radio stations.
+ *           Settings groups are now 1-4, 5-8 and 9-12.
  *   1.2.0 - 12 presets (was 10). Presets from FIRST_GENRE_PRESET (default 11)
  *           up also offer genres. The settings screen is split into
  *           collapsible groups, as Roon has no scrolling option for it.
@@ -41,11 +43,10 @@ const RoonApiStatus    = require('node-roon-api-status');
 const RoonApiSettings  = require('node-roon-api-settings');
 
 const genres           = require('./api/genres');
-const config           = require('./config');
 
 const NO_PRESET_VALUE = 'None (disabled)';
 const NUM_PRESETS     = 12;
-const PRESETS_PER_GROUP = 5;   // settings screen: 1-5, 6-10, 11-12
+const PRESETS_PER_GROUP = 4;   // settings screen: 1-4, 5-8, 9-12
 
 // ---------------------------------------------------------------------------
 // Shared state exposed to API route handlers
@@ -137,6 +138,9 @@ const svcSettings = new RoonApiSettings(roon, {
 
 // Build the settings dialog layout shown in the Roon UI
 function makeLayout(settings) {
+  // Stations first: there are far fewer of them. genreList is empty if Roon's
+  // genres could not be read.
+  const choices = [...state.stationList, ...state.genreList];
   const l = {
     values:    settings,
     layout:    [],
@@ -149,7 +153,7 @@ function makeLayout(settings) {
       items.push({
         type:    'dropdown',
         title:   `Preset ${i}`,
-        values:  presetChoices(i),
+        values:  choices,
         setting: `preset_${i}`
       });
     }
@@ -161,14 +165,6 @@ function makeLayout(settings) {
     });
   }
   return l;
-}
-
-// Choices for one preset. Genres are listed first where they are offered.
-// The other presets show stations only, to keep their lists short.
-function presetChoices(presetNumber) {
-  if (presetNumber < config.FIRST_GENRE_PRESET) return state.stationList;
-  const [none, ...stations] = state.stationList;
-  return [none, ...state.genreList, ...stations];
 }
 
 // Fetch the genres for the settings UI. If this fails the screen still opens,

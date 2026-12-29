@@ -3,9 +3,10 @@
 **Application:** Roon Radio Bridge
 **Author:** Marcus Russell
 **Date:** 29 December 2026
-**Version:** 2.2.0 (describes bridge with watchdog 1.5.0)
+**Version:** 2.3.0 (describes bridge with watchdog 1.5.0)
 
 Version comment:
+- 2.3.0 - Genres on every preset; first version confirmed working.
 - 2.2.0 - 12 presets, genres as presets, watchdog 1.5.0.
 - 2.1.0 - 1.4.0 verified on a real Core restart; added watchdog 1.4.1
   (Core-restart resume no longer needs direct mode).
@@ -64,14 +65,16 @@ original st0g1e Node.js Roon HTTP API (April 2026).
 
 - 12 presets, for the 12-button remote on Marcus's preamp, which plays to its
   own endpoint. KitchenPi has 10 buttons. All controllers share the one list.
-- Presets 11 and 12 can hold a genre, saved as `Genre: <name>`. Only top-level
-  genres. `FIRST_GENRE_PRESET` changes where genres start.
+- Any preset can hold a genre, saved as `Genre: <name>`. Only top-level genres.
+  Stations are listed first (13, against 60+ genres).
 - Roon has no "play genre" call: the bridge steps through Genres > Jazz >
   Play Genre > Shuffle (`api/genres.js`).
 - Roon draws the settings screen. The API has no scroll option, so the
-  presets are in collapsible groups (1-5, 6-10, 11-12).
+  presets are in collapsible groups (1-4, 5-8, 9-12).
 - Each output has its own browse session (`multi_session_key`).
-- Tested with a stubbed Roon API only; not yet run against the real Core.
+- First version (genres on 11 and 12 only) deployed and confirmed working by
+  Marcus on 29 Dec 2026. `roon.js` 1.3.0 then opened genres to every preset
+  and changed the list order and groups.
 
 ## Watchdog (watchdog.js)
 
